@@ -691,22 +691,34 @@
       var isJpeg = blob !== file;
       var ext = isJpeg ? "jpg" : ((file.name.split(".").pop() || "jpg").toLowerCase().replace(/[^a-z0-9]/g,"") || "jpg");
       var path = new Date().toISOString().slice(0,10) + "/" + Date.now() + "-" + Math.random().toString(36).slice(2,10) + "." + ext;
-      setStatus("جاري رفع صورة الحوالة… 0٪");
-      return uploadWithProgress(path, blob, isJpeg ? "image/jpeg" : file.type)
-        .catch(function(){ setStatus("تعثر الرفع، جاري المحاولة مرة ثانية…");
-          return uploadWithProgress(path, blob, isJpeg ? "image/jpeg" : file.type); })
-        .then(function(){ return path; });
-    }).then(function(path){
-      setStatus("تم رفع الصورة، جاري تأكيد السداد…");
-      var ctrl = new AbortController();
-      var timer = setTimeout(function(){ ctrl.abort(); }, 20000);
-      return fetch(SUPABASE_URL + "/rest/v1/payments", {
-        method: "POST",
-        signal: ctrl.signal,
-        headers: { "apikey": SUPABASE_ANON_KEY, "Authorization": "Bearer " + SUPABASE_ANON_KEY,
-                   "Content-Type": "application/json", "Prefer": "return=minimal" },
-        body: JSON.stringify({ name: name, mobile: mobile, receipt_path: path })
-      }).then(function(r){ clearTimeout(timer); if (!r.ok) throw new Error("insert"); });
+      var fd = new FormData();
+      fd.append("name", name);
+      fd.append("mobile", mobile);
+      fd.append("receipt_path", path);
+      fd.append("receipt", blob, "receipt." + ext);
+      setStatus("جاري إرسال تأكيد السداد… 0٪");
+      return new Promise(function(resolve, reject){
+        function attempt(n){
+          var xhr = new XMLHttpRequest();
+          xhr.open("POST", "https://yousefubnt.app.n8n.cloud/webhook/ybc-payment-submit");
+          xhr.timeout = 90000;
+          xhr.upload.onprogress = function(e){
+            if (e.lengthComputable) setStatus("جاري إرسال تأكيد السداد… " + Math.round(e.loaded/e.total*100) + "٪");
+          };
+          xhr.onload = function(){
+            if (xhr.status >= 200 && xhr.status < 300) resolve();
+            else if (n < 2) { setStatus("تعثر الإرسال، جاري المحاولة مرة ثانية…"); attempt(n+1); }
+            else reject(new Error("send " + xhr.status));
+          };
+          xhr.onerror = function(){
+            if (n < 2) { setStatus("تعثر الإرسال، جاري المحاولة مرة ثانية…"); attempt(n+1); }
+            else reject(new Error("network"));
+          };
+          xhr.ontimeout = function(){ reject(new Error("timeout")); };
+          xhr.send(fd);
+        }
+        attempt(1);
+      });
     }).then(function(){
       form.reset();
       setStatus("تم استلام تأكيد سدادك بنجاح ✓ شكراً لك، سيتم التحقق وتفعيل اشتراكك.", "ok");
