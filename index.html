@@ -634,6 +634,47 @@
   var status = document.getElementById("pf-status");
   var btn = document.getElementById("pf-submit");
   function setStatus(msg, cls){ status.textContent = msg; status.className = "pf-status " + (cls||""); }
+
+  function compressImage(file){
+    return new Promise(function(resolve){
+      if (!file.type || file.type.indexOf("image/") !== 0 || file.type === "image/gif") { resolve(file); return; }
+      var url = URL.createObjectURL(file);
+      var img = new Image();
+      img.onload = function(){
+        URL.revokeObjectURL(url);
+        var max = 1280;
+        var scale = Math.min(1, max / Math.max(img.width, img.height));
+        if (scale === 1 && file.size < 700*1024) { resolve(file); return; }
+        var canvas = document.createElement("canvas");
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+        canvas.toBlob(function(blob){ resolve(blob || file); }, "image/jpeg", 0.82);
+      };
+      img.onerror = function(){ URL.revokeObjectURL(url); resolve(file); };
+      img.src = url;
+    });
+  }
+
+  function uploadWithProgress(path, blob, type){
+    return new Promise(function(resolve, reject){
+      var xhr = new XMLHttpRequest();
+      xhr.open("POST", SUPABASE_URL + "/storage/v1/object/receipts/" + path);
+      xhr.setRequestHeader("apikey", SUPABASE_ANON_KEY);
+      xhr.setRequestHeader("Authorization", "Bearer " + SUPABASE_ANON_KEY);
+      xhr.setRequestHeader("Content-Type", type || "application/octet-stream");
+      xhr.setRequestHeader("x-upsert", "false");
+      xhr.timeout = 45000;
+      xhr.upload.onprogress = function(e){
+        if (e.lengthComputable) setStatus("جاري رفع صورة الحوالة… " + Math.round(e.loaded/e.total*100) + "٪");
+      };
+      xhr.onload = function(){ (xhr.status >= 200 && xhr.status < 300) ? resolve() : reject(new Error("upload " + xhr.status)); };
+      xhr.onerror = function(){ reject(new Error("network")); };
+      xhr.ontimeout = function(){ reject(new Error("timeout")); };
+      xhr.send(blob);
+    });
+  }
+
   form.addEventListener("submit", function(e){
     e.preventDefault();
     var name = document.getElementById("pf-name").value.trim();
@@ -642,30 +683,33 @@
     var file = fileInput.files && fileInput.files[0];
     if (!name) { setStatus("اكتب اسمك أولاً.", "err"); return; }
     if (mobile.replace(/[^0-9]/g,"").length < 9) { setStatus("تأكد من رقم الجوال.", "err"); return; }
-    if (!file) { setStatus("اختر صورة الإيصال.", "err"); return; }
-    if (file.size > 10*1024*1024) { setStatus("حجم الصورة كبير، الحد 10 ميجا.", "err"); return; }
+    if (!file) { setStatus("اختر صورة الحوالة.", "err"); return; }
+    if (file.size > 15*1024*1024) { setStatus("حجم الصورة كبير جداً، اختر صورة أصغر.", "err"); return; }
     btn.disabled = true;
-    setStatus("جاري الإرسال…");
-    var ext = (file.name.split(".").pop() || "jpg").toLowerCase().replace(/[^a-z0-9]/g,"") || "jpg";
-    var path = new Date().toISOString().slice(0,10) + "/" + Date.now() + "-" + Math.random().toString(36).slice(2,10) + "." + ext;
-    var headers = { "apikey": SUPABASE_ANON_KEY, "Authorization": "Bearer " + SUPABASE_ANON_KEY };
-    fetch(SUPABASE_URL + "/storage/v1/object/receipts/" + path, {
-      method: "POST",
-      headers: Object.assign({}, headers, { "Content-Type": file.type || "application/octet-stream", "x-upsert": "false" }),
-      body: file
-    }).then(function(r){
-      if (!r.ok) throw new Error("upload");
+    setStatus("جاري تجهيز الصورة…");
+    compressImage(file).then(function(blob){
+      var isJpeg = blob !== file;
+      var ext = isJpeg ? "jpg" : ((file.name.split(".").pop() || "jpg").toLowerCase().replace(/[^a-z0-9]/g,"") || "jpg");
+      var path = new Date().toISOString().slice(0,10) + "/" + Date.now() + "-" + Math.random().toString(36).slice(2,10) + "." + ext;
+      setStatus("جاري رفع صورة الحوالة… 0٪");
+      return uploadWithProgress(path, blob, isJpeg ? "image/jpeg" : file.type).then(function(){ return path; });
+    }).then(function(path){
+      setStatus("تم رفع الصورة، جاري تأكيد السداد…");
+      var ctrl = new AbortController();
+      var timer = setTimeout(function(){ ctrl.abort(); }, 20000);
       return fetch(SUPABASE_URL + "/rest/v1/payments", {
         method: "POST",
-        headers: Object.assign({}, headers, { "Content-Type": "application/json", "Prefer": "return=minimal" }),
+        signal: ctrl.signal,
+        headers: { "apikey": SUPABASE_ANON_KEY, "Authorization": "Bearer " + SUPABASE_ANON_KEY,
+                   "Content-Type": "application/json", "Prefer": "return=minimal" },
         body: JSON.stringify({ name: name, mobile: mobile, receipt_path: path })
-      });
-    }).then(function(r){
-      if (!r.ok) throw new Error("insert");
+      }).then(function(r){ clearTimeout(timer); if (!r.ok) throw new Error("insert"); });
+    }).then(function(){
       form.reset();
       setStatus("تم استلام تأكيد سدادك بنجاح ✓ شكراً لك، سيتم التحقق وتفعيل اشتراكك.", "ok");
-    }).catch(function(){
-      setStatus("صارت مشكلة في الإرسال. جرّب مرة ثانية، أو أرسل صورة الإيصال واتساب.", "err");
+    }).catch(function(err){
+      if (err && err.message === "timeout") setStatus("الاتصال بطيء وانقطع الرفع. جرّب مرة ثانية على واي فاي، أو أرسل صورة الحوالة واتساب.", "err");
+      else setStatus("صارت مشكلة في الإرسال. جرّب مرة ثانية، أو أرسل صورة الحوالة واتساب.", "err");
     }).finally(function(){ btn.disabled = false; });
   });
 })();
