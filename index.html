@@ -271,6 +271,14 @@
   .pf-status{margin:2px 0 0;font-weight:600;min-height:1.2em}
   .pf-status.ok{color:var(--wa-dark)}
   .pf-status.err{color:#c0392b}
+
+  .pay-modal{position:fixed;inset:0;z-index:100;display:flex;align-items:center;justify-content:center;padding:16px}
+  .pay-modal[hidden]{display:none}
+  .pay-modal-backdrop{position:absolute;inset:0;background:rgba(7,26,44,.62);backdrop-filter:blur(3px)}
+  .pay-modal-card{position:relative;width:100%;max-width:440px;max-height:92vh;overflow:auto;background:var(--surface);color:var(--ink);border-radius:22px;padding:28px 24px 24px;box-shadow:0 24px 60px rgba(0,0,0,.35)}
+  .pay-modal-card h2{margin:0 0 4px;font-size:1.45rem}
+  .pay-modal-sub{margin:0 0 18px;color:var(--muted)}
+  .pay-modal-close{position:absolute;top:14px;inset-inline-end:14px;width:38px;height:38px;border:0;border-radius:50%;background:var(--surface-2);color:var(--ink);font-size:1rem;cursor:pointer}
 </style>
 </head>
 <body>
@@ -303,7 +311,7 @@
       <h1>سداد اشتراك <span class="accent">الإنترنت</span><br>بخطوات بسيطة وآمنة</h1>
       <p class="lead">حوّل مبلغ اشتراكك الشهري بإحدى طرق السداد المتاحة، ثم ارفع صورة الإيصال ليتم تأكيد سدادك وتوثيقه عندنا.</p>
       <div class="hero-ctas">
-        <a class="btn btn-primary" href="#payment">
+        <a class="btn btn-primary" href="#confirm" data-open-pay>
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2.5"/><path d="M2 10h20"/></svg>
           ابدأ السداد
         </a>
@@ -456,16 +464,7 @@
           </ol>
         </div>
         <div class="confirm-actions">
-          <form id="pay-form" class="pay-form" novalidate>
-            <label class="pf-label" for="pf-name">الاسم</label>
-            <input class="pf-input" id="pf-name" name="name" type="text" autocomplete="name" placeholder="اسمك الكامل" required>
-            <label class="pf-label" for="pf-mobile">رقم الجوال</label>
-            <input class="pf-input ltr" id="pf-mobile" name="mobile" type="tel" inputmode="tel" autocomplete="tel" placeholder="05xxxxxxxx" required>
-            <label class="pf-label" for="pf-receipt">صورة السداد</label>
-            <input class="pf-input pf-file" id="pf-receipt" name="receipt" type="file" accept="image/*,.pdf" required>
-            <button class="btn btn-primary pf-submit" type="submit" id="pf-submit">إرسال تأكيد السداد</button>
-            <p class="pf-status" id="pf-status" role="status" aria-live="polite"></p>
-          </form>
+          <button class="btn btn-primary" type="button" data-open-pay>تأكيد السداد ورفع الإيصال</button>
           <a class="btn btn-wa" href="https://wa.me/966500988122" rel="noopener">أو أرسل صورة الإيصال واتساب</a>
           <p class="confirm-note">بياناتك توصلنا مباشرة بدون تسجيل دخول. إذا واجهت مشكلة في الرفع، أرسل صورة الإيصال واتساب بالزر الثاني.</p>
         </div>
@@ -568,6 +567,26 @@
     </a>
   </div>
 </nav>
+
+
+<div class="pay-modal" id="pay-modal" hidden>
+  <div class="pay-modal-backdrop" data-close-pay></div>
+  <div class="pay-modal-card" role="dialog" aria-modal="true" aria-labelledby="pay-modal-title">
+    <button class="pay-modal-close" type="button" data-close-pay aria-label="إغلاق">✕</button>
+    <h2 id="pay-modal-title">تأكيد السداد</h2>
+    <p class="pay-modal-sub">عبّئ البيانات التالية وارفع صورة الحوالة</p>
+    <form id="pay-form" class="pay-form" novalidate>
+            <label class="pf-label" for="pf-name">الاسم</label>
+            <input class="pf-input" id="pf-name" name="name" type="text" autocomplete="name" placeholder="اسمك الكامل" required>
+            <label class="pf-label" for="pf-mobile">رقم الجوال</label>
+            <input class="pf-input ltr" id="pf-mobile" name="mobile" type="tel" inputmode="tel" autocomplete="tel" placeholder="05xxxxxxxx" required>
+            <label class="pf-label" for="pf-receipt">صورة السداد</label>
+            <input class="pf-input pf-file" id="pf-receipt" name="receipt" type="file" accept="image/*,.pdf" required>
+            <button class="btn btn-primary pf-submit" type="submit" id="pf-submit">إرسال تأكيد السداد</button>
+            <p class="pf-status" id="pf-status" role="status" aria-live="polite"></p>
+          </form>
+  </div>
+</div>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <script>
@@ -674,6 +693,20 @@
       setStatus("صارت مشكلة في الإرسال. جرّب مرة ثانية، أو أرسل صورة الإيصال واتساب.", "err");
     }).finally(function(){ btn.disabled = false; });
   });
+})();
+</script>
+
+<script>
+(function(){
+  var modal = document.getElementById("pay-modal");
+  if (!modal) return;
+  function open(e){ if (e) e.preventDefault(); modal.hidden = false; document.body.style.overflow = "hidden";
+    var first = document.getElementById("pf-name"); if (first) setTimeout(function(){ first.focus(); }, 50); }
+  function close(){ modal.hidden = true; document.body.style.overflow = ""; }
+  document.querySelectorAll("[data-open-pay]").forEach(function(el){ el.addEventListener("click", open); });
+  document.querySelectorAll('a[href="#confirm"]').forEach(function(el){ el.addEventListener("click", open); });
+  modal.querySelectorAll("[data-close-pay]").forEach(function(el){ el.addEventListener("click", close); });
+  document.addEventListener("keydown", function(e){ if (e.key === "Escape" && !modal.hidden) close(); });
 })();
 </script>
 </body>
