@@ -1,0 +1,6 @@
+name = "ybc-intake"
+main = "worker.js"
+compatibility_date = "2025-01-01"
+
+[triggers]
+crons = ["0 6 * * *"]
